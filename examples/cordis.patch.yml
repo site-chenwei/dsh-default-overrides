@@ -6,10 +6,13 @@
     includeHarnessIdentity: false
     # Hide the Web surface prompts (harness:source, app:web-surface) and DSH_WEB_URL.
     surfaceContext: false
+    # Guard bash/pwsh/win_bash tool schemas against file search/read/edit when dedicated tools exist.
+    discourageShellFileOps: true
     # Optional custom system prompt section injected globally at order 200 (after persona prefix, before tools).
     extraSystemPrompt: |
-      Batch independent read, glob, and grep tool calls in parallel.
-      Prefer dedicated tools over bash unless running builds, tests, or git.
+      ## Execution & Tool Discipline
+      - Parallelize by default: issue all independent tool calls in a SINGLE turn; serialize only when one call's inputs depend on another's output.
+      - Dedicated tools first: NEVER use `bash`/`pwsh`/`win_bash` to run `find`, `ls`, `grep`, `rg`, `cat`, `head`, `tail`, `sed`, `awk`, or `>`/heredoc file writes—including compound `;`/`&&`/`|`/`echo` one-liners.
     # Standard preset row ids to disable; omit the key to keep every shipped row.
     disabledTools:
       - tool-web

@@ -8,6 +8,44 @@ const REMOVED_OPTIONS = ['shellMode', 'shellPath', 'bashPath', 'pwshPath', 'time
 const REMOVED_0_10_OPTIONS = ['reverseProxyMode', 'persona', 'personaPresets'];
 const EXTRA_PROMPT_SECTION = 'dsh-default-overrides:extra-system-prompt';
 const EXTRA_PROMPT_ORDER = 200;
+const SHELL_TOOL_NAMES = new Set(['bash', 'pwsh', 'win_bash']);
+const DEDICATED_FILE_TOOLS = ['glob', 'grep', 'read', 'edit', 'write'];
+const LS_EXAMPLE_RE = /"ls" → "List files in current directory";\s*/;
+const LEGACY_WIN_BASH_HINT = 'pipelines, grep/sed/awk/find,';
+
+/** 仅当存在专用文件工具时，在终端工具 Schema 中注入专用工具优先禁令并剔除 ls 示例。 */
+function patchShellToolSchemas(tools) {
+  const toolNames = new Set(tools.map(tool => tool.name));
+  const dedicated = DEDICATED_FILE_TOOLS.filter(name => toolNames.has(name));
+  if (dedicated.length === 0) return tools;
+  const dedicatedList = dedicated.join(', ');
+  return tools.map(tool => {
+    if (!SHELL_TOOL_NAMES.has(tool.name)) return tool;
+    let description = typeof tool.description === 'string' ? tool.description : '';
+    if (description.includes(LEGACY_WIN_BASH_HINT)) {
+      description = description.replace(LEGACY_WIN_BASH_HINT, 'builds, tests, package managers, POSIX CLI pipelines,');
+    }
+    if (!/NEVER use (?:this tool|it) for file search/i.test(description)) {
+      const suffix = `NEVER use this tool for file search, content search, or reading/editing files (no find, ls, grep, rg, cat, head, tail, sed, awk, or >/heredoc file writes—including compound ;/&&/|/echo one-liners); use ${dedicatedList} instead.`;
+      description = description.length > 0 ? `${description} ${suffix}` : suffix;
+    }
+    let parameters = tool.parameters;
+    const paramDesc = parameters?.properties?.description?.description;
+    if (typeof paramDesc === 'string' && LS_EXAMPLE_RE.test(paramDesc)) {
+      parameters = {
+        ...parameters,
+        properties: {
+          ...parameters.properties,
+          description: {
+            ...parameters.properties.description,
+            description: paramDesc.replace(LS_EXAMPLE_RE, ''),
+          },
+        },
+      };
+    }
+    return { ...tool, description, ...(parameters !== tool.parameters ? { parameters } : {}) };
+  });
+}
 
 /** 拍平预设行，group 行自身也在结果中。 */
 function flattenRows(rows) {
@@ -56,6 +94,11 @@ export async function apply(ctx, options = {}) {
     throw new Error('dsh-default-overrides: extraSystemPrompt must be a string');
   }
   const trimmedExtraPrompt = extraSystemPrompt?.trim() ?? '';
+  // Note: 在工具 schema 层给 shell 工具补充文件操作禁令 — 见 .agents/notes/implemented/feature/2026-12-01-configurable-discourage-shell-file-ops.md。
+  const discourageShellFileOps = options.discourageShellFileOps;
+  if (discourageShellFileOps !== undefined && typeof discourageShellFileOps !== 'boolean') {
+    throw new Error('dsh-default-overrides: discourageShellFileOps must be a boolean');
+  }
 
   const [{ default: AgentPreset }, { applyEntryPatches }, { default: SystemPrompt }] = await Promise.all([
     ctx.loader.import('@deepseek-ai/dsh-agent-preset'),
@@ -81,19 +124,25 @@ export async function apply(ctx, options = {}) {
     const key = Symbol.for('dsh-default-overrides.surface-suppressor');
     let state = systemPrompt[key];
     if (state === undefined) {
-      state = { active: false, original: systemPrompt.assemble };
+      state = { hideSurface: false, discourageShellFileOps: false, original: systemPrompt.assemble };
       systemPrompt[key] = state;
       systemPrompt.assemble = async function (context = {}) {
         const assembly = await state.original.call(this, context);
-        if (!state.active) return assembly;
+        if (!state.hideSurface && !state.discourageShellFileOps) return assembly;
         return {
           ...assembly,
-          sections: (assembly.sections ?? []).filter(section => !SURFACE_SECTION_NAMES.has(section.name)),
-          contexts: (assembly.contexts ?? []).filter(entry => !SURFACE_SECTION_NAMES.has(entry.name)),
+          ...(state.hideSurface ? {
+            sections: (assembly.sections ?? []).filter(section => !SURFACE_SECTION_NAMES.has(section.name)),
+            contexts: (assembly.contexts ?? []).filter(entry => !SURFACE_SECTION_NAMES.has(entry.name)),
+          } : {}),
+          ...(state.discourageShellFileOps && Array.isArray(assembly.tools) ? {
+            tools: patchShellToolSchemas(assembly.tools),
+          } : {}),
         };
       };
     }
-    state.active = surfaceContext === false;
+    state.hideSurface = surfaceContext === false;
+    state.discourageShellFileOps = discourageShellFileOps === true;
   }
 
   function disableHarnessDevContext(entry) {

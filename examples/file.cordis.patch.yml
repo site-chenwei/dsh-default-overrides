@@ -6,9 +6,11 @@
       config:
         includeHarnessIdentity: false
         surfaceContext: false
+        discourageShellFileOps: true
         extraSystemPrompt: |
-          Batch independent read, glob, and grep tool calls in parallel.
-          Prefer dedicated tools over bash unless running builds, tests, or git.
+          ## Execution & Tool Discipline
+          - Parallelize by default: issue all independent tool calls in a SINGLE turn; serialize only when one call's inputs depend on another's output.
+          - Dedicated tools first: NEVER use `bash`/`pwsh`/`win_bash` to run `find`, `ls`, `grep`, `rg`, `cat`, `head`, `tail`, `sed`, `awk`, or `>`/heredoc file writes—including compound `;`/`&&`/`|`/`echo` one-liners.
         disabledTools:
           - tool-web
 

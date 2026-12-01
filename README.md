@@ -38,9 +38,11 @@ dsh plugin --profile web add dsh-default-overrides
   config:
     includeHarnessIdentity: false
     surfaceContext: false
+    discourageShellFileOps: true
     extraSystemPrompt: |
-      Batch independent read, glob, and grep tool calls in parallel.
-      Prefer dedicated tools over bash unless running builds, tests, or git.
+      ## Execution & Tool Discipline
+      - Parallelize by default: issue all independent tool calls in a SINGLE turn; serialize only when one call's inputs depend on another's output.
+      - Dedicated tools first: NEVER use `bash`/`pwsh`/`win_bash` to run `find`, `ls`, `grep`, `rg`, `cat`, `head`, `tail`, `sed`, `awk`, or `>`/heredoc file writes—including compound `;`/`&&`/`|`/`echo` one-liners.
     disabledTools:
       - tool-web
       - tool-workflow
@@ -54,6 +56,7 @@ dsh plugin --profile web add dsh-default-overrides
 |---|---|---|
 | `includeHarnessIdentity` | 未设置 | 保留 DSH 当前设置；`false` 隐藏框架身份提示句 |
 | `surfaceContext` | 未设置 | 保留 DSH 当前设置；`false` 关闭 Web 表层提示段与 `DSH_WEB_URL` |
+| `discourageShellFileOps` | 未设置 | `true` 时在 `bash`/`pwsh`/`win_bash` 工具 Schema 中注入专用工具优先禁令并移除 `"ls"` 示例 |
 | `extraSystemPrompt` | 未设置 | 在身份提示之后、工具说明之前追加自定义系统提示段 |
 | `disabledTools` | `[]` | 禁用 `standard` 中指定的配置 ID |
 
@@ -70,14 +73,25 @@ dsh plugin --profile web add dsh-default-overrides
 
 `surfaceContext: false` 关闭 Web 表层提示：系统提示词里不再出现 DSH 实现源码 checkout 的路径说明和 Web GUI 的定位说明，shell 命令也不再收到 `DSH_WEB_URL`。它只影响这两段文本和这个变量，不影响 Web 界面本身的启动、URL 打印或浏览器打开；没有 Web 界面的 profile（例如 headless）本来就没有这两段。
 
+### 抑制终端工具执行文件检索与读写
+
+```yaml
+- id: dsh-default-overrides
+  config:
+    discourageShellFileOps: true
+```
+
+`discourageShellFileOps: true` 会在 `systemPrompt.assemble` 阶段改写 `bash`、`pwsh` 与 `win_bash` 的工具 Schema 描述：仅当当前会话确实挂载了专用文件工具（`glob`、`grep`、`read`、`edit`、`write`）时，在终端工具描述末尾追加禁止执行 `find`/`ls`/`grep`/`rg`/`cat`/`head`/`tail`/`sed`/`awk` 及 `>`/heredoc（含 `;`/`&&`/`|`/`echo` 复合查询）的约束，剔除官方参数说明里的 `"ls"` 正例，并清洗旧版 `win_bash` 描述中的 `grep/sed/awk/find` 推荐词。未开启或当前会话没有专用文件工具时不作改写。
+
 ### 追加系统提示段
 
 ```yaml
 - id: dsh-default-overrides
   config:
     extraSystemPrompt: |
-      Batch independent read, glob, and grep tool calls in parallel.
-      Prefer dedicated tools over bash unless running builds, tests, or git.
+      ## Execution & Tool Discipline
+      - Parallelize by default: issue all independent tool calls in a SINGLE turn; serialize only when one call's inputs depend on another's output.
+      - Dedicated tools first: NEVER use `bash`/`pwsh`/`win_bash` to run `find`, `ls`, `grep`, `rg`, `cat`, `head`, `tail`, `sed`, `awk`, or `>`/heredoc file writes—including compound `;`/`&&`/`|`/`echo` one-liners.
 ```
 
 `extraSystemPrompt` 在全局 `systemPrompt` 中以 `order: 200` 注入这段自定义文本，位于身份声明之后、工具说明之前，对整个 profile（含 `standard`、`ptc`、`cordis` 与子代理）生效；`minimal` 预设因自身使用完整替换提示词而不受影响。文本按字面量渲染，其中的 `{{...}}` 不会触发变量插值；留空或仅含空白时不注入。

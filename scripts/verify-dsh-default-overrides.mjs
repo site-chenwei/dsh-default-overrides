@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -23,6 +23,7 @@ const ptc = parseEntryYaml(readFileSync(requireDsh.resolve('@deepseek-ai/dsh-web
 const PRESET = new URL('./dsh-default-overrides.mjs', import.meta.url).href;
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-default-overrides-verify-')));
 const workspace = join(scratch, 'workspace');
+mkdirSync(workspace);
 const previousHome = process.env.DSH_HOME;
 process.env.DSH_HOME = scratch;
 
@@ -62,9 +63,18 @@ async function registeredPreset(config, row = standard, verify, options = {}) {
   } finally { await root.fiber.dispose(); }
 }
 
+const loadOptional = async (...names) => {
+  for (const name of names) {
+    try { return await load(name); } catch (error) { if (error?.code !== 'MODULE_NOT_FOUND') throw error; }
+  }
+  throw new Error(`None of @deepseek-ai/${names.join(', @deepseek-ai/')} could be resolved`);
+};
+const nativeToolRegistry = await loadOptional('dsh-tool-registry-native', 'dsh-tool-executor-native');
 const modules = Object.fromEntries(await Promise.all([
-  'dsh-agent', 'dsh-session-projection', 'dsh-subprocess-local', 'dsh-tools', 'dsh-tool-executor-native',
+  'dsh-agent', 'dsh-session-projection', 'dsh-subprocess-local', 'dsh-tools',
   'dsh-system-prompt', 'dsh-sandbox-policy', 'dsh-agent-preset-registry', 'dsh-harness-dev-context',
+  'dsh-jobs-local', 'dsh-working-directory', 'dsh-shell-env', 'dsh-bash-local',
+  'dsh-fs-sandbox', 'dsh-tool-jobs', 'dsh-tool-bash', 'dsh-tool-fs-search',
 ].map(async name => [name, await load(name)])));
 
 // Minimal real runtime: enough to exercise system-prompt assembly and preset config.
@@ -74,8 +84,25 @@ async function runtime(config, options = {}) {
     for (const name of ['dsh-agent', 'dsh-session-projection', 'dsh-subprocess-local']) await root.plugin(modules[name].default);
     await root.plugin(modules['dsh-sandbox-policy'].default, { mode: 'danger-full-access', workspaceRoot: workspace });
     await root.plugin(modules['dsh-tools'].default);
-    await root.plugin(modules['dsh-tool-executor-native']);
+    await root.plugin(nativeToolRegistry.default ?? nativeToolRegistry);
     await root.plugin(modules['dsh-agent-preset-registry'].default, { default: 'standard' });
+    if (options.withTools !== undefined) {
+      for (const name of ['dsh-fs-sandbox', 'dsh-jobs-local', 'dsh-working-directory', 'dsh-shell-env', 'dsh-bash-local', 'dsh-tool-jobs', 'dsh-tool-bash']) {
+        await root.plugin(modules[name].default ?? modules[name]);
+      }
+      if (options.withTools === 'bash-and-search') {
+        await root.plugin(modules['dsh-tool-fs-search'].default ?? modules['dsh-tool-fs-search'], { sampleOverCapGlobResults: false });
+        root.inject(['tools'], (toolsCtx) => {
+          toolsCtx.tools.register({
+            name: 'win_bash',
+            description: 'Use this tool for POSIX work: pipelines, grep/sed/awk/find, git.',
+            parameters: { type: 'object', properties: { command: { type: 'string' } } },
+            output: { schema: { type: 'object' }, render: () => [] },
+            execute: async () => ({}),
+          });
+        });
+      }
+    }
     const presetSource = options.preset === 'minimal' ? minimal : standard;
     const presetId = presetSource.config.id;
     const declaration = options.readyInject === false ? structuredClone(presetSource) : withReady(presetSource);
@@ -136,6 +163,7 @@ try {
     [{ extraSystemPrompt: 42 }, /extraSystemPrompt must be a string/],
     [{ extraSystemPrompt: ['line'] }, /extraSystemPrompt must be a string/],
     [{ extraSystemPrompt: { text: 'line' } }, /extraSystemPrompt must be a string/],
+    [{ discourageShellFileOps: 'yes' }, /discourageShellFileOps must be a boolean/],
     [{ autoCompaction: false }, /autoCompaction was removed in 0\.9\.0/],
     [{ reverseProxyMode: true }, /reverseProxyMode was removed in 0\.10\.0/],
     [{ persona: { prefix: 'text' } }, /persona was removed in 0\.10\.0/],
@@ -243,6 +271,41 @@ try {
     assert.equal(prompt, 'You are a helpful software engineer assistant.');
   } finally { await minimalRuntime.dispose(); }
   console.log('PASS: extraSystemPrompt injects literal section at order 200 and updates cleanly');
+
+  // discourageShellFileOps 在工具 schema 层给 shell 工具加禁令并去掉 ls 示例，关闭或无专用工具时不改动。
+  const defaultShellRuntime = await runtime({}, { withTools: 'bash-and-search' });
+  try {
+    const tools = (await defaultShellRuntime.assemble()).tools;
+    const bash = tools.find(tool => tool.name === 'bash');
+    assert.equal(bash.description.includes('NEVER use this tool for file search'), false);
+    assert.match(bash.parameters.properties.description.description, /"ls" → "List files in current directory"/);
+  } finally { await defaultShellRuntime.dispose(); }
+
+  const guardedShellRuntime = await runtime({ discourageShellFileOps: true }, { withTools: 'bash-and-search' });
+  try {
+    const tools = (await guardedShellRuntime.assemble()).tools;
+    const bash = tools.find(tool => tool.name === 'bash');
+    assert.match(bash.description, /NEVER use this tool for file search/);
+    assert.match(bash.description, /use glob, grep instead\./);
+    assert.equal(bash.parameters.properties.description.description.includes('"ls" → "List files in current directory"'), false);
+
+    const winBash = tools.find(tool => tool.name === 'win_bash');
+    assert.equal(winBash.description.includes('grep/sed/awk/find'), false);
+    assert.match(winBash.description, /NEVER use this tool for file search/);
+
+    await guardedShellRuntime.root.loader.update('dsh-default-overrides', { config: { discourageShellFileOps: false } });
+    await settle(guardedShellRuntime.root);
+    const restoredBash = (await guardedShellRuntime.assemble()).tools.find(tool => tool.name === 'bash');
+    assert.equal(restoredBash.description.includes('NEVER use this tool for file search'), false);
+    assert.match(restoredBash.parameters.properties.description.description, /"ls" → "List files in current directory"/);
+  } finally { await guardedShellRuntime.dispose(); }
+
+  const bashOnlyRuntime = await runtime({ discourageShellFileOps: true }, { withTools: 'bash-only' });
+  try {
+    const bash = (await bashOnlyRuntime.assemble()).tools.find(tool => tool.name === 'bash');
+    assert.equal(bash.description.includes('NEVER use this tool for file search'), false);
+  } finally { await bashOnlyRuntime.dispose(); }
+  console.log('PASS: discourageShellFileOps rewrites shell schemas only when dedicated tools exist and restores cleanly');
 
   // 预设行没等待 ready（被后安装的 bundle 覆盖 inject）时，运行时会补一次刷新。
   await registeredPreset({ disabledTools: ['tool-web'] }, standard, async (root, received) => {
