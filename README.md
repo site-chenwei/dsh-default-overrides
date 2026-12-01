@@ -42,7 +42,7 @@ dsh plugin --profile web add dsh-default-overrides
     extraSystemPrompt: |
       ## Execution & Tool Discipline
       - Parallelize by default: issue all independent tool calls in a SINGLE turn; serialize only when one call's inputs depend on another's output.
-      - Dedicated tools first: NEVER use `bash`/`pwsh`/`win_bash` to run `find`, `ls`, `grep`, `rg`, `cat`, `head`, `tail`, `sed`, `awk`, or `>`/heredoc file writes—including compound `;`/`&&`/`|`/`echo` one-liners.
+      - Dedicated tools first: ALWAYS use registered dedicated tools (`glob`, `grep`, `read`, `edit`, `write`) for file discovery, search, reading, or editing. NEVER use `bash`/`pwsh`/`win_bash` to find, search, read, parse, or write files—including `find`, `ls`, `fd`, `tree`, `grep`, `rg`, `git grep`, `git ls-files`, `cat`, `head`, `tail`, `sed`, `awk`, `>`/heredoc writes, compound `;`/`&&`/`|`/`echo` one-liners, or inline scripts (`node -e`/`--eval`/`--input-type=module`, `python`/`python3 -c`) calling `fs.read*`/`open()`. To inspect multiple files or slices, issue parallel dedicated tool calls in one turn; reserve shell tools strictly for builds, tests, package managers, git state/history (`status`/`diff`/`log`/`commit`), and process execution.
     disabledTools:
       - tool-web
       - tool-workflow
@@ -81,7 +81,7 @@ dsh plugin --profile web add dsh-default-overrides
     discourageShellFileOps: true
 ```
 
-`discourageShellFileOps: true` 会在 `systemPrompt.assemble` 阶段改写 `bash`、`pwsh` 与 `win_bash` 的工具 Schema 描述：仅当当前会话确实挂载了专用文件工具（`glob`、`grep`、`read`、`edit`、`write`）时，在终端工具描述末尾追加禁止执行 `find`/`ls`/`grep`/`rg`/`cat`/`head`/`tail`/`sed`/`awk` 及 `>`/heredoc（含 `;`/`&&`/`|`/`echo` 复合查询）的约束，剔除官方参数说明里的 `"ls"` 正例，并清洗旧版 `win_bash` 描述中的 `grep/sed/awk/find` 推荐词。未开启或当前会话没有专用文件工具时不作改写。
+`discourageShellFileOps: true` 会在 `systemPrompt.assemble` 阶段改写 `bash`、`pwsh` 与 `win_bash` 的工具 Schema 描述：仅当当前会话确实挂载了专用文件工具（`glob`、`grep`、`read`、`edit`、`write`）时，在终端工具描述末尾追加禁止执行 `find`/`ls`/`fd`/`tree`/`grep`/`rg`/`git grep`/`git ls-files`/`cat`/`head`/`tail`/`sed`/`awk`、`>`/heredoc、`;`/`&&`/`|`/`echo` 复合查询以及 `node -e`/`python -c` 等内联脚本文件读写的约束（要求多文件排查改用同轮并行专用工具，并将终端限定于构建、测试、包管理、git 状态/历史与进程执行），剔除官方参数说明里的 `"ls"` 正例，并清洗旧版 `win_bash` 描述中的 `grep/sed/awk/find` 推荐词。未开启或当前会话没有专用文件工具时不作改写。
 
 ### 追加系统提示段
 
@@ -91,7 +91,7 @@ dsh plugin --profile web add dsh-default-overrides
     extraSystemPrompt: |
       ## Execution & Tool Discipline
       - Parallelize by default: issue all independent tool calls in a SINGLE turn; serialize only when one call's inputs depend on another's output.
-      - Dedicated tools first: NEVER use `bash`/`pwsh`/`win_bash` to run `find`, `ls`, `grep`, `rg`, `cat`, `head`, `tail`, `sed`, `awk`, or `>`/heredoc file writes—including compound `;`/`&&`/`|`/`echo` one-liners.
+      - Dedicated tools first: ALWAYS use registered dedicated tools (`glob`, `grep`, `read`, `edit`, `write`) for file discovery, search, reading, or editing. NEVER use `bash`/`pwsh`/`win_bash` to find, search, read, parse, or write files—including `find`, `ls`, `fd`, `tree`, `grep`, `rg`, `git grep`, `git ls-files`, `cat`, `head`, `tail`, `sed`, `awk`, `>`/heredoc writes, compound `;`/`&&`/`|`/`echo` one-liners, or inline scripts (`node -e`/`--eval`/`--input-type=module`, `python`/`python3 -c`) calling `fs.read*`/`open()`. To inspect multiple files or slices, issue parallel dedicated tool calls in one turn; reserve shell tools strictly for builds, tests, package managers, git state/history (`status`/`diff`/`log`/`commit`), and process execution.
 ```
 
 `extraSystemPrompt` 在全局 `systemPrompt` 中以 `order: 200` 注入这段自定义文本，位于身份声明之后、工具说明之前，对整个 profile（含 `standard`、`ptc`、`cordis` 与子代理）生效；`minimal` 预设因自身使用完整替换提示词而不受影响。文本按字面量渲染，其中的 `{{...}}` 不会触发变量插值；留空或仅含空白时不注入。

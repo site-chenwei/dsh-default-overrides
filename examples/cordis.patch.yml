@@ -12,7 +12,7 @@
     extraSystemPrompt: |
       ## Execution & Tool Discipline
       - Parallelize by default: issue all independent tool calls in a SINGLE turn; serialize only when one call's inputs depend on another's output.
-      - Dedicated tools first: NEVER use `bash`/`pwsh`/`win_bash` to run `find`, `ls`, `grep`, `rg`, `cat`, `head`, `tail`, `sed`, `awk`, or `>`/heredoc file writes—including compound `;`/`&&`/`|`/`echo` one-liners.
+      - Dedicated tools first: ALWAYS use registered dedicated tools (`glob`, `grep`, `read`, `edit`, `write`) for file discovery, search, reading, or editing. NEVER use `bash`/`pwsh`/`win_bash` to find, search, read, parse, or write files—including `find`, `ls`, `fd`, `tree`, `grep`, `rg`, `git grep`, `git ls-files`, `cat`, `head`, `tail`, `sed`, `awk`, `>`/heredoc writes, compound `;`/`&&`/`|`/`echo` one-liners, or inline scripts (`node -e`/`--eval`/`--input-type=module`, `python`/`python3 -c`) calling `fs.read*`/`open()`. To inspect multiple files or slices, issue parallel dedicated tool calls in one turn; reserve shell tools strictly for builds, tests, package managers, git state/history (`status`/`diff`/`log`/`commit`), and process execution.
     # Standard preset row ids to disable; omit the key to keep every shipped row.
     disabledTools:
       - tool-web

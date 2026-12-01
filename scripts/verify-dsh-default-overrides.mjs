@@ -286,7 +286,10 @@ try {
     const tools = (await guardedShellRuntime.assemble()).tools;
     const bash = tools.find(tool => tool.name === 'bash');
     assert.match(bash.description, /NEVER use this tool for file search/);
-    assert.match(bash.description, /use glob, grep instead\./);
+    assert.match(bash.description, /git grep, git ls-files/);
+    assert.match(bash.description, /node -e\/--eval\/--input-type=module or python\/python3 -c/);
+    assert.match(bash.description, /use glob, grep instead \(issue parallel calls in one turn/);
+    assert.match(bash.description, /Reserve this tool strictly for builds, tests/);
     assert.equal(bash.parameters.properties.description.description.includes('"ls" → "List files in current directory"'), false);
 
     const winBash = tools.find(tool => tool.name === 'win_bash');

@@ -26,7 +26,7 @@ function patchShellToolSchemas(tools) {
       description = description.replace(LEGACY_WIN_BASH_HINT, 'builds, tests, package managers, POSIX CLI pipelines,');
     }
     if (!/NEVER use (?:this tool|it) for file search/i.test(description)) {
-      const suffix = `NEVER use this tool for file search, content search, or reading/editing files (no find, ls, grep, rg, cat, head, tail, sed, awk, or >/heredoc file writes—including compound ;/&&/|/echo one-liners); use ${dedicatedList} instead.`;
+      const suffix = `NEVER use this tool for file search, content search, or reading/parsing/editing files (no find, ls, fd, tree, grep, rg, git grep, git ls-files, cat, head, tail, sed, awk, >/heredoc writes, compound ;/&&/|/echo one-liners, or inline scripts like node -e/--eval/--input-type=module or python/python3 -c doing fs.read*/open() file I/O); use ${dedicatedList} instead (issue parallel calls in one turn to inspect multiple files or slices). Reserve this tool strictly for builds, tests, package managers, git state/history (status/diff/log/commit), and process execution.`;
       description = description.length > 0 ? `${description} ${suffix}` : suffix;
     }
     let parameters = tool.parameters;
